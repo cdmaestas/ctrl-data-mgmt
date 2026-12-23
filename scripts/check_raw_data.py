@@ -32,6 +32,8 @@ EXEMPT = {FIXTURES / "README.md"}
 # then the SHOW() fields, then " -- " and the path.
 _LIST_LINE = re.compile(rb"^\s*\d+\s+\d+\s+-?\d+\s.*\s--\s+\S", re.M)
 LIST_LINES_TO_FLAG = 3
+# The first line of a `cdm export` dump, with or without a pdsh "host: " prefix.
+_DUMP_LINE = re.compile(rb'^(?:[\w.-]+: )?\{"cdm-export":', re.M)
 
 
 def problems(path: str, content: bytes) -> list[str]:
@@ -49,6 +51,8 @@ def problems(path: str, content: bytes) -> list[str]:
     if in_fixtures and not sanitized and RAW_DIR not in p.parents:
         found.append(f"{path}: fixture without the '{HEADER}N' header -- "
                      f"only sanitizer output belongs in {FIXTURES}/")
+    if _DUMP_LINE.search(content):
+        found.append(f"{path}: contains a cdm export dump, which names every file on a host")
     # A raw listing under an innocent name, anywhere in the tree.
     if not sanitized and b"\0" not in content[:8192]:
         n = len(_LIST_LINE.findall(content))
