@@ -93,6 +93,10 @@ Change these only deliberately, and update the man page when you do:
   spends the evidence, so it means "not opened between its last change and this
   date", never "unused"; groups use their earliest date. See
   [docs/adr/0006](docs/adr/0006-never-opened-is-recorded-with-the-date-it-was-last-true.md).
+- **A dump is a whole snapshot, and a merge is all or nothing.** Every file is
+  proven complete before anything is written, and checked again in the one
+  transaction that writes. Another machine's paths are never opened here. See
+  [docs/adr/0008](docs/adr/0008-a-dump-is-a-whole-snapshot-merged-all-or-nothing.md).
 - **Raw cluster data never enters the repository.** Only sanitized fixtures,
   carrying the `# sanitized by cdm-sanitize vN` header, go in `tests/fixtures/`.
   `.gitignore` covers `*.raw`, `tests/fixtures/raw/` and `*.cdm-export*`;

@@ -99,6 +99,14 @@ commit. It becomes `0.1.0` when that is tagged.
   changed since they were indexed are reported, not hashed. Its own reads are
   discounted: the next import keeps the earlier last read. The guide and
   `suggest` point imported roots at it.
+- `cdm export` and `cdm merge`: bring other machines' scans into one index, for
+  what a policy listing cannot see. A dump is newline-delimited JSON holding a
+  complete snapshot per scanned root, with an end marker and checksum. A merge
+  replaces that machine's rows under that root, and if any file is incomplete or
+  damaged, nothing is merged. It reads `pdsh` output as is, and refuses imported
+  Storage Scale rows, this machine's own name, older scans and duplicate
+  machines. Merged rows need `--all-hosts`; `forget --host` removes them. No
+  schema change. See `docs/adr/0008`.
 - A pool-aware suggestion: files on imported listings neither modified nor
   read for 180 days (`--cold-after`) that are still on the fast pool
   (`--fast-pool`, default `system`), with a drafted `MIGRATE` rule to the slower
@@ -124,7 +132,7 @@ commit. It becomes `0.1.0` when that is tagged.
   `.gitignore` entries for raw listings and export dumps, a required header on
   test fixtures, and `scripts/check_raw_data.py`, which the pre-commit hook runs
   on staged content and CI runs on every tracked file. It also catches a raw
-  policy listing saved under an innocent name.
+  policy listing, or an export dump, saved under an innocent name.
 - Last access time for files, recorded only where it means "last read": cdm
   measures its own data directory's filesystem and reads mount options
   elsewhere, and records an untrustworthy one (noatime, read-only, macOS APFS's
@@ -152,6 +160,10 @@ commit. It becomes `0.1.0` when that is tagged.
   `%` escaped. When `cdm` is not on `PATH` the job now runs
   `python -m cdm`; it used to fall back to `sys.argv[0]`, which under
   `python -m cdm` pointed at `__main__.py` and failed every night.
+- `cdm dupes --all-hosts --verify` read other machines' paths on this one, so it
+  could confirm duplicates that were never compared. It now verifies only files
+  this machine can vouch for, and reports the rest. `find` and `dupes` show
+  whose file each path is when given `--all-hosts`.
 - A failed access-time measurement is no longer silent: the scan says it fell
   back to mount options, and `doctor` gives the reason. Failing to remove the
   probe's scratch file counts as a failure instead of leaving it unmentioned.
