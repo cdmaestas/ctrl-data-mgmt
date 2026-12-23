@@ -77,7 +77,7 @@ def human_time(epoch: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(epoch))
 
 
-def _rows_out(rows, as_json: bool, quiet: bool) -> None:
+def _rows_out(rows, as_json: bool, quiet: bool, show_host: bool = False) -> None:
     if as_json:
         print(json.dumps([dict(r) for r in rows], indent=2))
         return
@@ -92,7 +92,7 @@ def _rows_out(rows, as_json: bool, quiet: bool) -> None:
     for r in rows:
         flag = " *stale" if query.hash_is_stale(r) else ""
         print(f"{human_size(r['size']):>{width}}  {human_time(r['mtime'])}  "
-              f"{r['path']}{flag}")
+              f"{r['host'] + ':' if show_host else ''}{r['path']}{flag}")
 
 
 def _hash_kind(args) -> str | None:
@@ -319,7 +319,8 @@ def cmd_find(args, conn) -> int:
     except ValueError as exc:
         _err(f"cdm: {exc}")
         return 2
-    _rows_out(rows, args.json, args.quiet)
+    # The same path can exist on two hosts, so say whose each one is.
+    _rows_out(rows, args.json, args.quiet, show_host=args.all_hosts)
     return 0
 
 
@@ -340,8 +341,14 @@ def cmd_dupes(args, conn) -> int:
     total = 0
     unreadable: list[str] = []
     reads: dict[str, float] = {}
+    here, elsewhere = _visible(conn), 0
     for g in groups:
         if args.verify and g["hash_kind"] == hashing.PARTIAL:
+            # Another machine's path may exist here too, as a different file:
+            # reading it would "verify" something that was never compared.
+            local = [m for m in g["members"] if m["host"] in here]
+            elsewhere += len(g["members"]) - len(local)
+            g = {**g, "members": local}
             confirmed, skipped = query.verify_group(g, reads)
             unreadable.extend(skipped)
             if not confirmed:
@@ -357,7 +364,7 @@ def cmd_dupes(args, conn) -> int:
                       else "  (partial hash, --verify to confirm)")
             print(f"{human_size(g['size'])} x{g['count']}{suffix}")
             for row in g["members"]:
-                print(f"    {row['path']}")
+                print(f"    {row['host'] + ':' if args.all_hosts else ''}{row['path']}")
     _err(f"reclaimable: {human_size(total)}")
     if reads:
         blind = query.record_own_reads(conn, paths.this_host(), reads)
@@ -370,8 +377,10 @@ def cmd_dupes(args, conn) -> int:
         # verified anything about it.
         _err(f"cdm: {len(unreadable)} file(s) could not be read during "
              f"verification and are NOT counted, first: {unreadable[0]}")
-        return 1
-    return 0
+    if elsewhere:
+        _err(f"cdm: {elsewhere} candidate(s) are on other machines, so they were not "
+             f"verified and are NOT counted; run `cdm dupes --verify` there")
+    return 1 if unreadable or elsewhere else 0
 
 
 @with_index
