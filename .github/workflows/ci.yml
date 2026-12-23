@@ -22,8 +22,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
         include:
+          # 3.9 is the supported floor, but ubuntu-latest (26.04) has no build
+          # of it, so it is tested on the newest image that does.
+          - os: ubuntu-24.04
+            python-version: "3.9"
           # The README claims macOS; prove it. Filesystem semantics -- case
           # folding, ctime, symlinks -- are exactly where a crawler diverges.
           - os: macos-latest
