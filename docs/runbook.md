@@ -204,6 +204,7 @@ cdm find --all-hosts --larger-than 10G
 | `end marker says N rows, read M` | The listing was altered or damaged. List again |
 | `is outside the root` | `--root` is not a parent of everything listed. Use the junction or the mount point |
 | `complete but lists nothing; pass --root` | The fileset is empty, or the name is wrong. With `--root`, everything indexed under it is removed |
+| `is this machine's own name` | The dump was made on this machine, or on one with the same hostname. Leave out this machine's own dump and scan here instead; if it came from another machine, scan and export there again with `CDM_HOST` set to a different name |
 | `other users on this machine can read it` | The directory's filesystem ignores file modes. Move the index with `CDM_DATA_DIR` |
 | `database is locked` | Another cdm command is writing. Wait for it to finish |
 
@@ -225,9 +226,13 @@ export CDM_DATA_DIR=$(mktemp -d /var/tmp/cdm-check.XXXXXX)
 
    ```bash
    cdm policy --device fs1 --whole-filesystem > cdm-list.sh
-   sh cdm-list.sh /var/tmp/fs1.list.raw                  # as root
+   sudo sh cdm-list.sh /var/tmp/fs1.list.raw
+   sudo chown "$(id -un)" /var/tmp/fs1.list.raw
    cdm import --policy /var/tmp/fs1.list.raw --root /gpfs/fs1
    ```
+
+   The listing is readable by root alone, hence the `chown`. It is needed again
+   each time you list.
 
    *Pass:* the entry count equals the one the script printed, less one if the
    mount point itself was listed. Note the entries per second.
@@ -256,12 +261,23 @@ export CDM_DATA_DIR=$(mktemp -d /var/tmp/cdm-check.XXXXXX)
    and import again. *Pass:* it is gone from `cdm find`.
 
 5. **Two hosts merge.** On two nodes, each with its own `CDM_DATA_DIR` on local
-   disk, scan the same path (such as `/etc`), then export. On a third index,
-   merge both. *Pass:* `cdm roots` shows both hosts, and `cdm find --all-hosts`
-   lists the path once for each.
+   disk, scan the same path (such as `/etc`), then export. Copy both dumps to
+   one place and merge them into a third index:
+
+   ```bash
+   export CDM_DATA_DIR=$(mktemp -d /var/tmp/cdm-merge.XXXXXX)
+   export CDM_HOST=cdm-check-merge
+   cdm merge *.cdm-export
+   ```
+
+   Without `CDM_HOST`, merging on either of the two nodes is refused: cdm will
+   not let a dump stand in for that machine's own scan. *Pass:* `cdm roots`
+   shows both hosts, and `cdm find --all-hosts` lists the path once for each.
+   Then `unset CDM_HOST`, and set `CDM_DATA_DIR` back to the first throwaway
+   index.
 
 6. **A tiering draft**, if there is one: save it and run `mmapplypolicy fs1 -P
    cdm-tier.pol -I test`. *Pass:* it is accepted, and the files chosen are about
    what `cdm suggest` reported. Do not run it without `-I test`.
 
-Then delete the listings and the throwaway index.
+Then delete the listings, the dumps and the throwaway indexes.
