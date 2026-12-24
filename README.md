@@ -25,11 +25,15 @@ services, no daemon.
 
 ## Install
 
+cdm is not on PyPI yet, so install it from GitHub:
+
 ```bash
-pipx install ctrl-data-mgmt
+pipx install git+https://github.com/cdmaestas/ctrl-data-mgmt
 ```
 
-`pip install ctrl-data-mgmt` works too, inside a virtualenv.
+`pip install` with the same address works too, inside a virtualenv. Or run it
+from a checkout without installing anything, since the core needs only Python
+3.9 or newer: `python3 -m cdm`.
 
 ## Getting started
 
@@ -189,6 +193,9 @@ cdm policy --device fs1 --fileset proj > cdm-list.sh   # read it, then as root:
 sh cdm-list.sh                                          # writes fs1-proj.list.raw
 cdm import --policy fs1-proj.list.raw                   # anywhere cdm runs
 ```
+
+The [administrator's runbook](docs/runbook.md) goes through all of this in
+order, with scheduling and what to do when something fails.
 
 The script runs one `LIST` rule with `mmapplypolicy -I defer`, which only reads
 metadata, and writes the listing (mode 0600) with a header and an end marker so
@@ -496,6 +503,9 @@ What comes next, and in what order, is in [docs/roadmap.md](docs/roadmap.md).
   environment variables. Read it from a checkout with `man ./man/cdm.1`. A pipx
   install links it into `~/.local/share/man`, so `man cdm` just works; a plain
   virtualenv install leaves it inside the venv.
+- **[docs/runbook.md](docs/runbook.md)** — for Storage Scale administrators:
+  listing, importing, duplicates, tiering, scheduling, and checking a release
+  on a real cluster.
 - **[docs/roadmap.md](docs/roadmap.md)** — the phases after this one and the
   backlog: Storage Scale at scale, a UI, then packaging for Linux, macOS and
   Windows.
