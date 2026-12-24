@@ -8,7 +8,8 @@ every question sees it alongside this machine's own scans (roots.py).
 TWO PASSES, on purpose. The first reads the whole listing and proves it is
 complete -- header, every line well formed, end marker present and matching
 the row count -- before anything is written. A truncated or damaged listing is
-refused and the index is not touched. Neither pass holds the listing in
+refused and the index is not touched. The second pass checks it all again before
+committing, in case the file changed in between. Neither pass holds the listing in
 memory, so a listing of tens of millions of lines costs two sequential reads.
 
 AN IMPORT IS A SNAPSHOT of its scope. Rows the listing no longer contains are
@@ -48,6 +49,12 @@ from . import roots as roots_mod
 BATCH = 5000
 PROGRESS_EVERY = 50_000
 PROGRESS_SECONDS = 1.0
+
+# SQLite's page cache during an import, in KiB; its default is 2 MB. A listing
+# comes in inode order, so rows land all over the index's trees, and once those
+# outgrow the cache nearly every row costs a read. Measured on 3 million lines:
+# 2 MB 129 s, 64 MB 104 s, 256 MB 72 s, 1 GB 64 s. Used only as it is needed.
+CACHE_KIB = 256 * 1024
 
 # Keeps an existing hash only while the file it was computed against is
 # unchanged (same rule as scan.hash_for); anything else invalidates it.
@@ -117,10 +124,17 @@ def _survey(path: Path) -> tuple[dict[str, str], int, str | None]:
     """Pass one: (header, entries, common directory). Raises ListingError."""
     with _open(path) as f:
         header, entries, state = policy.read_listing(f)
-        count, common, only_kind = 0, None, None
+        count, common, only_kind, below = 0, None, None, ""
         for e in entries:
             count += 1
-            common = e.path if common is None else posixpath.commonpath([common, e.path])
+            if common is None:
+                common = e.path
+            elif not e.path.startswith(below):
+                common = posixpath.commonpath([common, e.path])
+            else:
+                only_kind = None
+                continue        # already under it, as nearly every entry is
+            below = roots_mod.bounds(common)[0]
             only_kind = e.kind if count == 1 else None
     if not state["complete"]:
         raise policy.ListingError(
@@ -188,7 +202,7 @@ def import_policy(conn, path: Path | str, *, root: str | None = None,
     if the listing is incomplete or malformed, or an entry lies outside `root`."""
     path = Path(path)
     stats = ImportStats(started=time.time())
-    header, _count, common = _survey(path)
+    header, surveyed, common = _survey(path)
     scope = header["scope"]
     if scope != "filesystem" and not scope.startswith("fileset "):
         # Checked before writing: the scope decides what a re-import may remove.
@@ -210,51 +224,64 @@ def import_policy(conn, path: Path | str, *, root: str | None = None,
     inner = roots_mod.nested(conn, host, root_key)
     below = roots_mod.bounds(root_key)[0]
 
-    batch: list[tuple] = []
-    last_progress, last_at = 0, time.time()
-    with _open(path) as f:
-        _, entries, _state = policy.read_listing(f)
-        for e in entries:
-            if e.path == root_key:
-                # A root records what is in it, not itself, as a scan does.
-                continue
-            if not e.path.startswith(below):
-                conn.rollback()
-                raise policy.ListingError(
-                    f"{e.path} is outside the root {root_key}; nothing was imported")
-            parent, name = posixpath.split(e.path)
-            owner = roots_mod.owner(parent, root_key, inner)
-            last_read = e.atime if trusted and e.kind == "file" else None
-            unopened = (listed_at if last_read is not None and e.atime < e.mtime
-                        else None)
-            batch.append((host, owner, e.path, parent, name, e.size, e.mtime, e.ctime,
-                          e.inode, e.kind, stamp, e.fileset, e.pool, last_read, unopened))
-            if e.kind == "dir":
-                stats.dirs += 1
-            elif e.kind == "link":
-                stats.links += 1
-            else:
-                stats.files += 1
-            if len(batch) >= BATCH:
-                conn.executemany(_UPSERT, batch)
-                batch.clear()
-            if progress is not None and (
-                    stats.total - last_progress >= PROGRESS_EVERY
-                    or time.time() - last_at >= PROGRESS_SECONDS):
-                last_progress, last_at = stats.total, time.time()
-                progress(stats)
-    if batch:
-        conn.executemany(_UPSERT, batch)
-    stats.pruned = _prune(conn, host, root_key, scope, stamp)
-    conn.execute(
-        "INSERT INTO roots (host, path, added_at, last_scan, source, atime_setting, scope) "
-        "VALUES (?,?,?,?,?,?,?) "
-        "ON CONFLICT(host, path) DO UPDATE SET last_scan=excluded.last_scan, "
-        "source=excluded.source, atime_setting=excluded.atime_setting, "
-        "scope=excluded.scope",
-        (host, root_key, stamp, stamp, roots_mod.POLICY, header["suppress_atime"], scope))
-    # One transaction: an import interrupted part way leaves the index as it
-    # was, not half-updated.
-    conn.commit()
+    cache = conn.execute("PRAGMA cache_size").fetchone()[0]
+    conn.execute(f"PRAGMA cache_size = -{CACHE_KIB}")
+    try:
+        batch: list[tuple] = []
+        last_progress, last_at = 0, time.time()
+        with _open(path) as f:
+            header_again, entries, state = policy.read_listing(f)
+            for e in entries:
+                if e.path == root_key:
+                    # A root records what is in it, not itself, as a scan does.
+                    continue
+                if not e.path.startswith(below):
+                    raise policy.ListingError(
+                        f"{e.path} is outside the root {root_key}; nothing was imported")
+                parent, name = posixpath.split(e.path)
+                owner = roots_mod.owner(parent, root_key, inner)
+                last_read = e.atime if trusted and e.kind == "file" else None
+                unopened = (listed_at if last_read is not None and e.atime < e.mtime
+                            else None)
+                batch.append((host, owner, e.path, parent, name, e.size, e.mtime, e.ctime,
+                              e.inode, e.kind, stamp, e.fileset, e.pool, last_read, unopened))
+                if e.kind == "dir":
+                    stats.dirs += 1
+                elif e.kind == "link":
+                    stats.links += 1
+                else:
+                    stats.files += 1
+                if len(batch) >= BATCH:
+                    conn.executemany(_UPSERT, batch)
+                    batch.clear()
+                if progress is not None and (
+                        stats.total - last_progress >= PROGRESS_EVERY
+                        or time.time() - last_at >= PROGRESS_SECONDS):
+                    last_progress, last_at = stats.total, time.time()
+                    progress(stats)
+        if batch:
+            conn.executemany(_UPSERT, batch)
+        # Pass one proved the listing complete; this pass must have read the same
+        # one. A listing cut short in between would otherwise import what was left
+        # and prune the rest.
+        if not state["complete"] or state["rows"] != surveyed or header_again != header:
+            raise policy.ListingError(f"{path} changed while it was being imported; "
+                                      f"nothing was imported")
+        stats.pruned = _prune(conn, host, root_key, scope, stamp)
+        conn.execute(
+            "INSERT INTO roots (host, path, added_at, last_scan, source, atime_setting, scope) "
+            "VALUES (?,?,?,?,?,?,?) "
+            "ON CONFLICT(host, path) DO UPDATE SET last_scan=excluded.last_scan, "
+            "source=excluded.source, atime_setting=excluded.atime_setting, "
+            "scope=excluded.scope",
+            (host, root_key, stamp, stamp, roots_mod.POLICY, header["suppress_atime"], scope))
+        # One transaction: an import interrupted part way leaves the index as it
+        # was, not half-updated.
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute(f"PRAGMA cache_size = {cache}")
     stats.elapsed = time.time() - stats.started
     return stats

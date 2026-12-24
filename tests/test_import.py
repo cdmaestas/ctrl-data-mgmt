@@ -68,6 +68,50 @@ def test_a_damaged_line_part_way_changes_nothing(conn, tmp_path):
     assert count(conn) == 0
 
 
+def swap_after_survey(monkeypatch, text):
+    """Replace the listing between the pass that checks it and the one that writes."""
+    real = importer._survey
+
+    def survey(path):
+        result = real(path)
+        path.write_text(text)
+        return result
+
+    monkeypatch.setattr(importer, "_survey", survey)
+
+
+@pytest.mark.parametrize("change", ["cut short", "damaged line", "fewer rows", "other header"])
+def test_a_listing_that_changes_between_the_passes_changes_nothing(
+        conn, tmp_path, monkeypatch, change):
+    """It imported what was left and pruned the rest."""
+    monkeypatch.setattr(importer, "BATCH", 1)
+    good = listing(*(line(f"{ROOT}/f{i}") for i in range(5)))
+    p = write(tmp_path, good)
+    importer.import_policy(conn, p, root=ROOT)
+    before = [tuple(r) for r in conn.execute("SELECT * FROM files ORDER BY path")]
+    swap_after_survey(monkeypatch, "".join({
+        "cut short": good[:-2],
+        "damaged line": [*good[:-3], "damaged\n", *good[-2:]],
+        "fewer rows": listing(line(f"{ROOT}/f0")),
+        "other header": [x.replace("relatime", "yes") for x in good]}[change]))
+    with pytest.raises(policy.ListingError):
+        importer.import_policy(conn, p, root=ROOT)
+    assert [tuple(r) for r in conn.execute("SELECT * FROM files ORDER BY path")] == before
+    assert not conn.in_transaction
+
+
+def test_the_page_cache_is_put_back(conn, tmp_path):
+    def cache():
+        return conn.execute("PRAGMA cache_size").fetchone()[0]
+
+    before = cache()
+    importer.import_policy(conn, FIXTURE)
+    assert cache() == before
+    with pytest.raises(policy.ListingError):
+        importer.import_policy(conn, FIXTURE, root="/elsewhere")
+    assert cache() == before
+
+
 def test_a_file_that_is_not_a_listing_is_refused(conn, tmp_path):
     with pytest.raises(policy.ListingError, match="cdm policy"):
         importer.import_policy(conn, write(tmp_path, ["hello\n"]))

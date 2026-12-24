@@ -258,3 +258,29 @@ def test_the_whole_filesystem_needs_asking_for_and_warns(capsys):
 def test_cdm_policy_refuses_unsafe_names(capsys):
     assert cli.main(["policy", "--device", "fs1;id", "--fileset", "proj"]) == 2
     assert "not a plain Storage Scale name" in capsys.readouterr().err
+
+
+# --- fast paths give the same answers as the general ones ------------------------
+
+@pytest.mark.parametrize("text", [
+    "2026-01-15 12:00:00.000000", "1969-12-31 23:59:59.999999", "2000-02-29 00:00:00.000001",
+    "2026-09-30 02:26:02.433582"])
+def test_times_match_datetime_exactly(text):
+    """A float one bit out would make every file look changed on re-import."""
+    want = datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=UTC).timestamp()
+    assert policy.parse_time(text) == want
+
+
+@pytest.mark.parametrize("text", ["2026-02-30 00:00:00.000000", "2026-01-15 24:00:00.000000",
+                                  "2026-01-15 12:00:60.000000", "2026-01-15", ""])
+def test_impossible_times_are_refused(text):
+    with pytest.raises(ValueError):
+        policy.parse_time(text)
+
+
+@pytest.mark.parametrize("name", ["plain", "per%cent", "%7C", "%257C", "a|b", "new\nline", "é"])
+def test_escaped_names_survive(name):
+    # '|' separates the SHOW() fields, so it can be in a path but not in one of them.
+    fileset = name.replace("|", "")
+    e = policy.parse_entry(line(f"/gpfs/{name}", fileset=fileset))
+    assert (e.path, e.fileset) == (f"/gpfs/{name}", fileset)

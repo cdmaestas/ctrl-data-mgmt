@@ -24,11 +24,12 @@ policy SQL, so they are checked against a strict pattern, never escaped.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shlex
-from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import NamedTuple
 from urllib.parse import unquote, unquote_to_bytes
 
 FORMAT = "cdm-policy-listing v1"
@@ -180,8 +181,9 @@ def instructions(device: str, fileset: str | None, output: str | None) -> str:
 
 # --- reading ------------------------------------------------------------------
 
-@dataclass(frozen=True)
-class Entry:
+# A named tuple rather than a frozen dataclass: one is built for every line of a
+# listing, twice, and a frozen dataclass sets each field through a method call.
+class Entry(NamedTuple):
     inode: int
     gen: int
     snapid: int
@@ -204,8 +206,41 @@ class Entry:
 
 def parse_time(text: str) -> float:
     """'2026-01-15 12:00:00.000000', UTC as the policy engine writes it -> epoch."""
+    m = _TIME.fullmatch(text)
+    if m:
+        # The one form the policy engine writes. strptime took half the time of an
+        # import; the day is the only part that needs a calendar, and a listing
+        # has few distinct days. Same arithmetic as datetime.timestamp(), so the
+        # same float: a re-import must see an unchanged file as unchanged.
+        day, hour, minute, second, micro = m.groups()
+        return ((_day_seconds(day) + int(hour) * 3600 + int(minute) * 60 + int(second))
+                * 1_000_000 + int(micro)) / 1_000_000
     fmt = "%Y-%m-%d %H:%M:%S.%f" if "." in text else "%Y-%m-%d %H:%M:%S"
     return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).timestamp()
+
+
+_TIME = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}) ([01][0-9]|2[0-3]):([0-5][0-9])"
+                   r":([0-5][0-9])\.([0-9]{6})")
+
+
+@functools.lru_cache(maxsize=65536)
+def _day_seconds(day: str) -> int:
+    """Midnight UTC of 'YYYY-MM-DD' as an epoch. Raises ValueError for a bad date."""
+    return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+
+
+def _unescape(text: str) -> str:
+    """unquote(), quickly, for the three escapes that appear in every entry."""
+    plain = text.replace("%7C", "|").replace("%20", " ").replace("%3A", ":")
+    return plain if "%" not in plain else unquote(text)
+
+
+def _decode_path(text: str) -> str:
+    """Percent-encoded bytes, decoded the way os.scandir names files, so imported
+    paths compare equal to scanned ones."""
+    if "%" not in text and text.isascii():
+        return text
+    return os.fsdecode(unquote_to_bytes(text))
 
 
 def parse_entry(line: str) -> Entry:
@@ -214,7 +249,7 @@ def parse_entry(line: str) -> Entry:
     parts = head.split()
     if not sep or len(parts) != 4 or not path:
         raise ListingError(f"not a listing line: {line[:120]!r}")
-    values = unquote(parts[3]).split("|")
+    values = _unescape(parts[3]).split("|")
     if len(values) != len(FIELDS):
         raise ListingError(f"expected {len(FIELDS)} fields, got {len(values)}: "
                            f"{line[:120]!r}")
@@ -226,9 +261,7 @@ def parse_entry(line: str) -> Entry:
             atime=parse_time(f["atime"]), ctime=parse_time(f["ctime"]),
             uid=int(f["uid"]), gid=int(f["gid"]), mode=f["mode"],
             fileset=f["fileset"], pool=f["pool"], nlink=int(f["nlink"]),
-            # Percent-encoded bytes, decoded the way os.scandir names files,
-            # so imported paths compare equal to scanned ones.
-            path=os.fsdecode(unquote_to_bytes(path)))
+            path=_decode_path(path))
     except ValueError as exc:
         raise ListingError(f"bad value in {line[:120]!r}: {exc}") from exc
 

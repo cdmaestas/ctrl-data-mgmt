@@ -92,6 +92,10 @@ commit. It becomes `0.1.0` when that is tagged.
   `relatime` and `no` give each file's last read and "never opened since it
   changed" (dated to the listing); `yes` and unrecognised values give unknown.
   `doctor` shows the setting for each imported root.
+- Imports are twice as fast: 10 million entries in 5m38s instead of 11m33s on an
+  Apple M5 Max, using up to 400 MB of memory. `scripts/synth_listing.py` writes
+  made-up listings of any size, and `scripts/bench_import.py` times an import
+  against the target of 1 million rows a minute.
 - `cdm hash`: hashes indexed files that share a size with another -- the only
   ones that can be duplicates -- and have no valid hash, typically an imported
   Storage Scale listing; run where the files are mounted. Resumable, scoped by
@@ -145,6 +149,10 @@ commit. It becomes `0.1.0` when that is tagged.
 
 ### Fixed
 
+- `cdm import --policy` checked a listing was complete, then read it again to
+  write it without checking again. A listing cut short in between was imported
+  as if whole, and the missing files were removed from the index. Both readings
+  must now agree, or nothing is imported.
 - `cdm guide --schedule` built the launchd plist and cron line by pasting the
   executable path in: a path containing `&` or `<` made a plist launchd
   refuses, and in the cron line `&`, `;` or `%` split or broke the command. The
