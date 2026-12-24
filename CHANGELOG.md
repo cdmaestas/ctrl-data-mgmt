@@ -145,6 +145,10 @@ commit. It becomes `0.1.0` when that is tagged.
 
 ### Fixed
 
+- `cdm import --policy` checked a listing was complete, then read it again to
+  write it without checking again. A listing cut short in between was imported
+  as if whole, and the missing files were removed from the index. Both readings
+  must now agree, or nothing is imported.
 - `cdm guide --schedule` built the launchd plist and cron line by pasting the
   executable path in: a path containing `&` or `<` made a plist launchd
   refuses, and in the cron line `&`, `;` or `%` split or broke the command. The
