@@ -132,12 +132,13 @@ def dupe_groups(conn, *, host=None, min_size=1, limit=100):
 
 def verify_group(group, reads: dict[str, float] | None = None
                  ) -> tuple[list[list[str]], list[str]]:
-    """Re-hash a partial-hash group in full and split it into true duplicates.
+    """Re-hash a group in full, now, and split it into true duplicates.
 
-    A partial hash proposes; this confirms. Returns (confirmed groups,
-    unreadable paths) -- one list of paths per set of genuinely identical files
-    (singletons dropped, they were false matches), plus everything that could
-    not be read.
+    The index proposes; this confirms. A partial hash may be a false match, and
+    a file hashed in full may have changed or gone since the scan. Returns
+    (confirmed groups, unreadable paths) -- one list of paths per set of
+    genuinely identical files (singletons dropped, they were false matches),
+    plus everything that could not be read.
 
     The unreadable list is returned rather than skipped because silently
     dropping a file turns "these two are duplicates" into "these two are the
@@ -153,15 +154,18 @@ def verify_group(group, reads: dict[str, float] | None = None
         except OSError:
             unreadable.append(str(path))
             continue
+        try:
+            after = os.stat(path)
+        except OSError:
+            after = None
         if reads is not None:
             # This read may have moved the atime; record_own_reads() stops it
             # being mistaken for use on the next scan. If the atime cannot be
             # read back, None records that it could not be (previously this was
             # silently skipped); the caller reports it.
-            try:
-                reads[str(path)] = os.stat(path).st_atime
-            except OSError:
-                reads[str(path)] = None
+            reads[str(path)] = after.st_atime if after else None
+        if after and after.st_size != group["size"]:
+            continue    # changed since the scan, so not part of this group
         by_digest.setdefault(digest, []).append(str(path))
     return [paths for paths in by_digest.values() if len(paths) > 1], unreadable
 

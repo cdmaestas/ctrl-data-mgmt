@@ -160,6 +160,10 @@ commit. It becomes `0.1.0` when that is tagged.
 
 ### Fixed
 
+- `cdm dupes --verify` did not re-read files scanned with `--full-checksum`. It
+  listed them from the index, so a file changed or deleted since the scan was
+  still called a duplicate, and with `--all-hosts` files on other machines were
+  counted; both exited 0. Every candidate is now read, whichever hash it has.
 - `cdm import --policy` checked a listing was complete, then read it again to
   write it without checking again. A listing cut short in between was imported
   as if whole, and the missing files were removed from the index. Both readings

@@ -158,10 +158,60 @@ def test_dupes_reports_a_pair(tmp_path, capsys):
     assert "reclaimable" in captured.err
 
 
-def test_another_machines_path_is_never_verified_here(tree, capsys):
+@pytest.fixture()
+def pair(tmp_path):
+    root = tmp_path / "pair"
+    root.mkdir()
+    for name in ("one.bin", "two.bin"):
+        (root / name).write_bytes(b"x" * 5000)
+    return root
+
+
+@pytest.mark.parametrize("kind", ["--checksum", "--full-checksum"])
+def test_verify_confirms_a_pair_that_still_matches(pair, capsys, kind):
+    cli.main(["scan", kind, str(pair)])
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 0
+    cap = capsys.readouterr()
+    assert "(verified)" in cap.out and "one.bin" in cap.out and "two.bin" in cap.out
+
+
+@pytest.mark.parametrize("kind", ["--checksum", "--full-checksum"])
+@pytest.mark.parametrize("content", [b"y" * 5000, b"now shorter"], ids=["same-size", "shorter"])
+def test_verify_drops_a_file_changed_since_the_scan(pair, capsys, kind, content):
+    cli.main(["scan", kind, str(pair)])
+    (pair / "two.bin").write_bytes(content)
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 0
+    cap = capsys.readouterr()
+    assert "one.bin" not in cap.out and "reclaimable: 0B" in cap.err
+
+
+@pytest.mark.parametrize("kind", ["--checksum", "--full-checksum"])
+def test_verify_reports_a_file_deleted_since_the_scan(pair, capsys, kind):
+    cli.main(["scan", kind, str(pair)])
+    (pair / "two.bin").unlink()
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 1
+    cap = capsys.readouterr()
+    assert "one.bin" not in cap.out and "reclaimable: 0B" in cap.err
+    assert "could not be read" in cap.err and "two.bin" in cap.err
+
+
+def test_verify_does_not_claim_the_old_size_for_files_that_both_changed(pair, capsys):
+    cli.main(["scan", "--full-checksum", str(pair)])
+    for name in ("one.bin", "two.bin"):
+        (pair / name).write_bytes(b"")
+    capsys.readouterr()
+    cli.main(["dupes", "--verify"])
+    assert "reclaimable: 0B" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("kind", ["--checksum", "--full-checksum"])
+def test_another_machines_path_is_never_verified_here(tree, capsys, kind):
     """Its path may exist here too, as a different file."""
     (tree / "copy.txt").write_text("alpha")
-    cli.main(["scan", "--checksum", str(tree)])
+    cli.main(["scan", kind, str(tree)])
     with contextlib.closing(db.connect()) as conn:
         conn.execute("UPDATE files SET host = 'elsewhere'")
         conn.commit()

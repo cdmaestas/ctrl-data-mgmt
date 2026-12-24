@@ -282,8 +282,10 @@ Answers \fIis this byte\-for\-byte what I recorded\fR. Reads everything. No
 shortcut exists.
 .PP
 .B "cdm dupes \-\-verify"
-re\-reads partial\-hash candidates in full and reports only groups that survive:
-the partial hash proposes, the full hash confirms.
+reads every candidate in full, now, and reports only groups that survive: the
+index proposes, the files confirm. That includes files scanned with
+.BR \-\-full\-checksum ,
+which may have changed or been deleted since.
 .PP
 Each hash also records the size and mtime it was computed against. A file
 modified after it was hashed is reported as

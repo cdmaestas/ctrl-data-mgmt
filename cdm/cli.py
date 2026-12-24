@@ -349,7 +349,9 @@ def cmd_dupes(args, conn) -> int:
     reads: dict[str, float] = {}
     here, elsewhere = _visible(conn), 0
     for g in groups:
-        if args.verify and g["hash_kind"] == hashing.PARTIAL:
+        if args.verify:
+            # Groups hashed in full too: that hash describes the file as it was
+            # when scanned, and it may have been changed or deleted since.
             # Another machine's path may exist here too, as a different file:
             # reading it would "verify" something that was never compared.
             local = [m for m in g["members"] if m["host"] in here]
@@ -933,7 +935,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--limit", type=int, default=100)
     d.add_argument("--all-hosts", action="store_true")
     d.add_argument("--verify", action="store_true",
-                   help="re-hash partial-hash candidates in full to confirm")
+                   help="read every candidate in full, now, to confirm")
     d.set_defaults(func=cmd_dupes)
 
     u = sub.add_parser("du", help="disk usage by subdirectory, answered from the index")

@@ -323,9 +323,10 @@ it's very nearly as good as reading everything.
 shortcut exists, and none is offered.
 
 Which kind produced a row is stored in that row, so a partial digest can never
-be pooled with a full one. `cdm dupes --verify` re-reads partial-hash candidates
-in full and reports only the groups that survive — the partial hash proposes,
-the full hash confirms.
+be pooled with a full one. `cdm dupes --verify` reads every candidate in full,
+now, and reports only the groups that survive — the index proposes, the files
+confirm. That includes files scanned with `--full-checksum`, which may have
+changed or been deleted since.
 
 Each hash also records the size and mtime it was computed against, so a file
 that changed after it was hashed shows as `STALE` rather than quietly reporting
