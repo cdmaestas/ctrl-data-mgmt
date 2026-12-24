@@ -64,14 +64,25 @@ def test_ordinary_code_passes():
 
 # --- git integration ------------------------------------------------------------
 
+def clean_env():
+    """The environment without git's own variables.
+
+    The pre-commit hook runs this suite, and git tells hooks which index it is
+    committing through GIT_INDEX_FILE. Under `git commit -a` that is an absolute
+    path, so inheriting it made these tests stage their planted raw files in the
+    outer commit's index instead of the temporary repo's.
+    """
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], check=True,
-                          capture_output=True, text=True).stdout
+                          capture_output=True, text=True, env=clean_env()).stdout
 
 
 def run_guard(repo, mode):
     return subprocess.run([sys.executable, str(SCRIPT), mode], cwd=repo,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=clean_env())
 
 
 @pytest.fixture()
@@ -85,6 +96,20 @@ def repo(tmp_path):
     (r / "ok.py").write_text("print('hi')\n")
     git(r, "add", ".gitignore", "ok.py")
     return r
+
+
+def test_an_outer_commits_index_is_never_used(repo, tmp_path, monkeypatch):
+    """What `git commit -a` does to its hook; see clean_env."""
+    outer = tmp_path / "outer-index"
+    outer.write_bytes((repo / ".git" / "index").read_bytes())
+    before = outer.read_bytes()
+    monkeypatch.setenv("GIT_INDEX_FILE", str(outer))
+
+    (repo / "fs1.list.raw").write_bytes(listing())
+    git(repo, "add", "-f", "fs1.list.raw")
+    assert outer.read_bytes() == before
+    assert "fs1.list.raw" in git(repo, "ls-files")
+    assert run_guard(repo, "--staged").returncode == 1
 
 
 def test_gitignore_keeps_raw_files_out_of_a_plain_add(repo):
