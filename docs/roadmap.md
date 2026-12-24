@@ -15,7 +15,7 @@ packaging phase sets publishing up (see Phase 4 and the backlog).
 | phase | version | theme | status |
 |---|---|---|---|
 | 1 | 0.1.0 | Local catalog, suggestions, guide, access times | done, not published |
-| 2 | 0.2.0 | IBM Storage Scale at scale | planned in detail, issues open |
+| 2 | 0.2.0 | IBM Storage Scale at scale | built; needs checking on a real cluster ([how](runbook.md#check-a-release-on-a-real-cluster)) |
 | 3 | 0.3.0 | A UI over the guide and suggestions | intent |
 | 4 | 0.4.0 | Packaging for Linux, macOS and Windows | intent |
 | — | 1.0 | Index schema and command line promised stable | after phase 4 |
@@ -138,8 +138,6 @@ Not yet in a phase. Each needs working through before it is scheduled.
 - **PyPI Trusted Publishing setup.** A one-time configuration on pypi.org that
   the release workflow depends on; expected to take time, and a prerequisite
   for Phase 4 publishing.
-- **Branch protection on `main` requiring the CI checks**, so pull requests can
-  use GitHub auto-merge.
 - **Sharded POSIX walks** (`cdm scan --shard N/TOTAL`) for large non-GPFS trees.
 - **Restoring access times after hashing** on macOS, so "never opened" stays
   current. Rejected for now because cdm would write to users' files; needs its

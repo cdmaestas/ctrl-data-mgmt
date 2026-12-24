@@ -76,7 +76,10 @@ commit. It becomes `0.1.0` when that is tagged.
   explained. Each step's status is read from the index, never assumed. See
   `docs/adr/0004`. `cdm guide --schedule` prints a nightly rescan job (launchd
   or cron) to install yourself.
-- README: a Getting started section.
+- README: a Getting started section, and install instructions that work before
+  the first PyPI release (it told you to install from PyPI, where cdm is not).
+- An administrator's runbook for Storage Scale, `docs/runbook.md`, including the
+  checks to run on a real cluster before relying on a release.
 - `cdm import --policy FILE`: loads a `cdm policy` listing into the index under
   a logical host, `<filesystem>@<cluster>`. It proves the listing complete
   before writing anything and writes in one transaction, so a truncated or
