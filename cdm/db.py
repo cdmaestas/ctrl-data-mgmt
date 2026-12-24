@@ -27,9 +27,10 @@ CREATE TABLE IF NOT EXISTS roots (
     path       TEXT NOT NULL,
     added_at   TEXT NOT NULL,
     last_scan  TEXT,
-    -- How the root's rows arrive: 'scan' (NULL in older indexes) or 'policy'
-    -- (`cdm import --policy`). Imported roots live under a logical host,
-    -- <filesystem>@<cluster>, and are visible alongside this machine's own.
+    -- How the root's rows arrive: 'scan' (NULL in older indexes), 'policy'
+    -- (`cdm import --policy`) or 'merge' (`cdm merge`, another machine's scan).
+    -- Imported roots live under a logical host, <filesystem>@<cluster>, and are
+    -- visible alongside this machine's own; merged ones need --all-hosts.
     source     TEXT,
     -- For an imported listing, the filesystem's `mmlsfs -S` setting as the
     -- listing recorded it: what its access times mean (importer.py).

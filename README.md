@@ -93,6 +93,7 @@ cdm roots                     # what's watched, and when it was last scanned
 | `cdm scan PATH...` | add a root and index it |
 | `cdm rescan [PATH...]` | re-index; unchanged files cost one stat each |
 | `cdm forget PATH` | drop a root and its rows; touches nothing on disk |
+| `cdm export` / `cdm merge FILE...` | bring other machines' scans into one index |
 | `cdm find [filters]` | query the index |
 | `cdm du [PATH]` | disk usage by subdirectory, answered from the index |
 | `cdm dupes` | files that look identical |
@@ -237,6 +238,24 @@ It reads only files whose size matches another indexed file's — a file of a
 unique size can't be a duplicate — and keeps valid hashes, so a rerun resumes.
 Its own reads don't count as use: the next import keeps the earlier last-read
 time.
+
+## Other machines' files
+
+For disks a policy listing can't see (node-local scratch, workstations, NFS),
+scan on each machine and bring the results together:
+
+```bash
+cdm export -o node7.cdm-export      # on node7, after `cdm scan`
+cdm merge node*.cdm-export          # on the machine with the central index
+cdm find --all-hosts --larger-than 10G
+```
+
+Each dump is a complete snapshot of a root, and merging it replaces what the
+index held for that machine and root. If any file is truncated or damaged,
+nothing is merged. Merged files are left out of answers unless you pass
+`--all-hosts`. Keep every index on local disk, never on a shared filesystem;
+[docs/multi-host.md](docs/multi-host.md) says why, and how to do this with
+`pdsh`.
 
 ## Last access time
 
@@ -419,9 +438,9 @@ can't be set — some filesystems don't support `chmod` — you get a warning na
 the file rather than silence, and `cdm doctor` exits non-zero so a script can
 gate on it.
 
-Rows carry a `host` column, populated with the local hostname. v1 only ever
-scans locally; the column is there so a later fan-out across machines is a merge
-of per-host indexes rather than a migration of an index you've come to rely on.
+Every row records which host it came from: this machine for a scan (override it
+with `CDM_HOST`), the filesystem and cluster for an imported listing, or the
+machine a merged dump was exported on.
 
 ## Speed and concurrency
 
@@ -485,8 +504,8 @@ a tree hashed with nothing recording which half.
 - **No built-in natural language.** Plain-language questions come through an
   MCP client instead (see below), which compiles them into the same query layer
   the CLI uses. Nothing ships a model.
-- **No remote scans.** Multi-host fan-out is the reason `host` exists, not
-  something v1 does.
+- **No remote scans.** cdm never logs in to another machine: scan there, then
+  `cdm export` and `cdm merge`.
 
 What comes next, and in what order, is in [docs/roadmap.md](docs/roadmap.md).
 
@@ -499,14 +518,14 @@ What comes next, and in what order, is in [docs/roadmap.md](docs/roadmap.md).
 - **[docs/roadmap.md](docs/roadmap.md)** — the phases after this one and the
   backlog: Storage Scale at scale, a UI, then packaging for Linux, macOS and
   Windows.
-- **[docs/multi-host.md](docs/multi-host.md)** — design note on scanning many
-  hosts with `pdsh`, and why the index must never live on the shared filesystem.
-  Scheduled for phase 2 (see the roadmap); not implemented yet.
+- **[docs/multi-host.md](docs/multi-host.md)** — scanning many hosts with
+  `pdsh`, and why the index must never live on the shared filesystem.
 - **[docs/adr/](docs/adr/)** — decision records: why names are opt-in over MCP
   (0002), why suggestions come from one advisory engine (0003), and why the
   getting-started guide takes its status from the index (0004), when an access
   time is trusted (0005), how "never opened" is dated (0006), and why pool
-  names reach the AI by default but fileset names don't (0007).
+  names reach the AI by default but fileset names don't (0007), and why a merge
+  is all or nothing (0008).
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — setup, and the list of choices that
   are deliberate rather than accidental.
 - **[docs/releasing.md](docs/releasing.md)** — how a release happens, and the

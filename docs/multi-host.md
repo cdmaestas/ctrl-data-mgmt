@@ -1,11 +1,9 @@
 # Multi-host scanning with pdsh
 
-**Status: design note, now scheduled.** Export/merge and policy import are
-Phase 2 in [the roadmap](roadmap.md), which settles the question at the end of
-this note: GPFS goes through policy import, and export/merge covers what a
-policy scan cannot see. Nothing here is implemented yet. The `host` column exists
-in the schema; everything else below is a plan, recorded so the v1 decisions
-that make it cheap don't get undone by accident.
+**Status: `cdm export`, `cdm merge` and `cdm import --policy` are built.** GPFS
+goes through policy import; export/merge covers what a policy scan cannot see
+([ADR 0008](adr/0008-a-dump-is-a-whole-snapshot-merged-all-or-nothing.md)). The
+sharded walk is not built; it is in the [roadmap](roadmap.md)'s backlog.
 
 Reference: [chaos/pdsh](https://github.com/chaos/pdsh), GPL-2.0.
 
@@ -58,37 +56,48 @@ So the model is **scan local, merge central**, not **write shared**:
 2. Each host emits a portable dump of its rows.
 3. A collector merges the dumps into one index, keyed by `(host, path)`.
 
-That is why `(host, path)` is the primary key rather than `path` alone, and why
-`host` is populated from day one even though nothing reads it yet.
+That is why `(host, path)` is the primary key rather than `path` alone.
 
-## What would need building
+## Doing it
 
-- `cdm export [--root PATH]` — write rows to stdout in a stable format that
-  survives being piped through `pdsh`. Newline-delimited JSON is the obvious
-  choice; pdsh prefixes each output line with `hostname: `, so either strip that
-  on the collector side or have pdsh write per-host files with `-P`.
-- `cdm merge FILE...` — insert dumps into the local index, replacing any rows
-  for the same `(host, path)`.
+Each node scans its own disk into its own index, also on its own disk:
+
+```bash
+pdsh -w node[1-64] cdm scan /local/scratch
+pdsh -w node[1-64] cdm export > nodes.cdm-export
+cdm merge nodes.cdm-export
+```
+
+`pdsh` puts `host: ` in front of every line and mixes the hosts together;
+`cdm merge` separates them again. To get one file per host instead, pipe through
+`dshbak -d DIR`. That is worth doing for many nodes, because a merge is all or
+nothing: with separate files, a node that failed can be left out.
+
+- Every machine needs a host name of its own. If several are called
+  `localhost`, scan with `CDM_HOST` set.
+- An NFS or SMB mount is scanned by **one** machine, under a logical name:
+  `CDM_HOST=nfs-home cdm scan /home`, then `CDM_HOST=nfs-home cdm export`. Forty
+  nodes scanning it would report every file forty times.
+- A dump names every file on the host. `-o` creates it readable only by you; with
+  shell redirection, set `umask 077` first.
+
+## What is not built
+
 - A rank-shard flag for the second use case — something like
   `cdm scan PATH --shard N/TOTAL`, splitting on top-level subdirectories rather
   than a hash of the path, because the file list isn't known until the walk has
   already happened.
-- `CDM_HOST` already exists to override the recorded hostname. On a shared
-  filesystem that matters: forty nodes scanning the same mount should record one
-  logical name, not forty, or dedupe will report every file forty times over.
 
-## The thing that probably makes this moot on GPFS
+## Why not on GPFS
 
 On Spectrum Scale, a POSIX walk is the wrong tool regardless of how many nodes
 run it in parallel. `mmapplypolicy` reads inode metadata directly and produces
 a listing orders of magnitude faster than `scandir` across any number of
 workers.
 
-If the target is GPFS, the higher-value path is not pdsh fan-out at all — it is
-**treating policy-engine output as an input format**: `cdm import --policy FILE`
-parsing an `mmapplypolicy` LIST output into the same schema. Same index, same
-queries, none of the crawling. Worth settling which of these two matters before
-either is built.
+So GPFS goes through `cdm import --policy FILE`, which loads an `mmapplypolicy`
+listing into the same schema: same index, same queries, none of the crawling.
+`cdm merge` refuses rows that came from one.
 
 ## Licensing
 

@@ -1,12 +1,13 @@
 """End-to-end through the CLI, including the file modes the index promises."""
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 
 import pytest
 
-from cdm import cli, hashing, paths
+from cdm import cli, db, hashing, paths
 
 
 @pytest.fixture(autouse=True)
@@ -155,3 +156,20 @@ def test_dupes_reports_a_pair(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "one.txt" in captured.out and "two.txt" in captured.out
     assert "reclaimable" in captured.err
+
+
+def test_another_machines_path_is_never_verified_here(tree, capsys):
+    """Its path may exist here too, as a different file."""
+    (tree / "copy.txt").write_text("alpha")
+    cli.main(["scan", "--checksum", str(tree)])
+    with contextlib.closing(db.connect()) as conn:
+        conn.execute("UPDATE files SET host = 'elsewhere'")
+        conn.commit()
+    capsys.readouterr()
+    assert cli.main(["dupes", "--all-hosts", "--verify"]) == 1
+    cap = capsys.readouterr()
+    assert "(verified)" not in cap.out and "on other machines" in cap.err
+    cli.main(["dupes", "--all-hosts"])
+    assert f"elsewhere:{tree}" in capsys.readouterr().out
+    cli.main(["find", "--all-hosts"])
+    assert f"elsewhere:{tree}" in capsys.readouterr().out

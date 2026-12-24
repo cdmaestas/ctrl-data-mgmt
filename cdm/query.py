@@ -233,15 +233,16 @@ class Forgotten:
     nested: list[str] = field(default_factory=list)
 
 
-def forget_root(conn, path: str, host: str) -> Forgotten:
+def forget_root(conn, path: str, host: str, *, resolve: bool = True) -> Forgotten:
     """Drop a root and the rows it owns.
 
     Rows owned by a root nested inside it are left alone; rows the forgotten
     root owned that an enclosing root also covers are handed to that root
     rather than deleted. Touches only the index; nothing on disk is read or
-    written.
+    written. `resolve=False` takes the path as recorded: another machine's path
+    must not be run through this machine's symlinks.
     """
-    root_key = str(Path(path).expanduser().resolve())
+    root_key = str(Path(path).expanduser().resolve()) if resolve else path
     out = Forgotten()
     out.known = conn.execute(
         "SELECT 1 FROM roots WHERE host = ? AND path = ?", (host, root_key)

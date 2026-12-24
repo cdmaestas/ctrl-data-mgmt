@@ -77,9 +77,11 @@ def scope_params(root_key: str) -> list[str]:
 # imported Storage Scale listing uses a logical host, <filesystem>@<cluster>,
 # so listings taken from any node line up. Both belong to "this index" as far
 # as a question is concerned, so reads cover this machine plus every imported
-# host. Rows merged from other machines' dumps (#13) stay out unless asked for.
+# host. Rows merged from other machines' dumps (dump.py) stay out unless asked
+# for with --all-hosts: their paths mean nothing on this machine.
 
 POLICY = "policy"
+MERGE = "merge"
 
 
 def visible_hosts(conn, host: str) -> tuple[str, ...]:

@@ -54,6 +54,14 @@ def test_a_raw_listing_under_an_innocent_name_is_caught_anywhere():
     assert not guard.problems("tests/fixtures/fs1.list", sanitized(listing()))
 
 
+def test_an_export_dump_under_an_innocent_name_is_caught():
+    header = b'{"cdm-' + b'export":1,"host":"n"}\n'
+    assert guard.problems("notes.json", header)
+    assert guard.problems("notes.txt", b"hello\nnode1: " + header)
+    assert guard.problems("tests/fixtures/x.list", sanitized(header))
+    assert not guard.problems("docs/x.md", b"    " + header), "an indented example is fine"
+
+
 def test_binary_files_are_not_scanned_for_listings():
     assert not guard.problems("cdm/x.bin", b"\0" + listing())
 

@@ -1,6 +1,6 @@
 """The command line.
 
-Verbs: scan, rescan, import, hash, roots, forget, find, du, dupes, storage, suggest,
+Verbs: scan, rescan, import, export, merge, hash, roots, forget, find, du, dupes, storage, suggest,
 guide, policy, stat, doctor, mcp.
 
 Output goes to stdout as plain columns; anything the user did not ask for --
@@ -13,7 +13,9 @@ import argparse
 import functools
 import json
 import os
+import posixpath
 import shutil
+import sqlite3
 import sys
 import textwrap
 import time
@@ -23,6 +25,7 @@ from pathlib import Path
 from . import (
     atime,
     db,
+    dump,
     guide,
     hasher,
     hashing,
@@ -77,7 +80,7 @@ def human_time(epoch: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(epoch))
 
 
-def _rows_out(rows, as_json: bool, quiet: bool) -> None:
+def _rows_out(rows, as_json: bool, quiet: bool, show_host: bool = False) -> None:
     if as_json:
         print(json.dumps([dict(r) for r in rows], indent=2))
         return
@@ -92,7 +95,7 @@ def _rows_out(rows, as_json: bool, quiet: bool) -> None:
     for r in rows:
         flag = " *stale" if query.hash_is_stale(r) else ""
         print(f"{human_size(r['size']):>{width}}  {human_time(r['mtime'])}  "
-              f"{r['path']}{flag}")
+              f"{r['host'] + ':' if show_host else ''}{r['path']}{flag}")
 
 
 def _hash_kind(args) -> str | None:
@@ -286,6 +289,9 @@ def cmd_roots(args, conn) -> int:
         if r["source"] == roots.POLICY:
             print(f"{r['path']}  ({r['host']}, imported listing)  {r['n']} entries  "
                   f"imported {r['last_scan'] or 'never'}{inside}")
+        elif r["source"] == roots.MERGE:
+            print(f"{r['path']}  ({r['host']}, merged)  {r['n']} entries  "
+                  f"scanned there {r['last_scan'] or 'never'}{inside}")
         else:
             print(f"{r['path']}  ({r['host']})  {r['n']} entries  "
                   f"last scan {r['last_scan'] or 'never'}{inside}")
@@ -319,7 +325,8 @@ def cmd_find(args, conn) -> int:
     except ValueError as exc:
         _err(f"cdm: {exc}")
         return 2
-    _rows_out(rows, args.json, args.quiet)
+    # The same path can exist on two hosts, so say whose each one is.
+    _rows_out(rows, args.json, args.quiet, show_host=args.all_hosts)
     return 0
 
 
@@ -340,8 +347,14 @@ def cmd_dupes(args, conn) -> int:
     total = 0
     unreadable: list[str] = []
     reads: dict[str, float] = {}
+    here, elsewhere = _visible(conn), 0
     for g in groups:
         if args.verify and g["hash_kind"] == hashing.PARTIAL:
+            # Another machine's path may exist here too, as a different file:
+            # reading it would "verify" something that was never compared.
+            local = [m for m in g["members"] if m["host"] in here]
+            elsewhere += len(g["members"]) - len(local)
+            g = {**g, "members": local}
             confirmed, skipped = query.verify_group(g, reads)
             unreadable.extend(skipped)
             if not confirmed:
@@ -357,7 +370,7 @@ def cmd_dupes(args, conn) -> int:
                       else "  (partial hash, --verify to confirm)")
             print(f"{human_size(g['size'])} x{g['count']}{suffix}")
             for row in g["members"]:
-                print(f"    {row['path']}")
+                print(f"    {row['host'] + ':' if args.all_hosts else ''}{row['path']}")
     _err(f"reclaimable: {human_size(total)}")
     if reads:
         blind = query.record_own_reads(conn, paths.this_host(), reads)
@@ -370,8 +383,10 @@ def cmd_dupes(args, conn) -> int:
         # verified anything about it.
         _err(f"cdm: {len(unreadable)} file(s) could not be read during "
              f"verification and are NOT counted, first: {unreadable[0]}")
-        return 1
-    return 0
+    if elsewhere:
+        _err(f"cdm: {elsewhere} candidate(s) are on other machines, so they were not "
+             f"verified and are NOT counted; run `cdm dupes --verify` there")
+    return 1 if unreadable or elsewhere else 0
 
 
 @with_index
@@ -473,6 +488,56 @@ def cmd_import(args, conn) -> int:
          f"dirs, {stats.links} links in {stats.elapsed:.1f}s ({per_sec:,.0f} entries/s)")
     if stats.pruned:
         _err(f"  removed {stats.pruned} row(s) the listing no longer contains")
+    return 0
+
+
+@with_index
+def cmd_export(args, conn) -> int:
+    host = paths.this_host()
+    wanted = [str(Path(p).expanduser().resolve()) for p in args.root or []]
+    try:
+        if args.output:
+            plan, entries = dump.export_file(conn, host, Path(args.output), wanted)
+        else:
+            plan, entries = dump.export(conn, host, sys.stdout.write, wanted)
+            sys.stdout.flush()
+    except BrokenPipeError:
+        # The reader went away. Without an end marker the dump cannot be merged;
+        # pointing stdout at devnull keeps Python from failing again at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        _err("cdm: the output was closed early, so the export is incomplete")
+        return 1
+    except (OSError, dump.DumpError) as exc:
+        _err(f"cdm: {exc}")
+        return 1
+    for root in plan.roots:
+        _err(f"exported {host}:{root}")
+    _err(f"{entries} entries" + (f" to {args.output}" if args.output else ""))
+    for root in plan.skipped:
+        _err(f"  skipped {root}: an imported Storage Scale listing; import the listing "
+             f"on the other machine instead")
+    if host.split(".")[0] == "localhost":
+        _err("cdm: WARNING this machine calls itself localhost, and so may others; scan "
+             "with CDM_HOST set to a name of its own before merging")
+    return 0
+
+
+@with_index
+def cmd_merge(args, conn) -> int:
+    try:
+        merged = dump.merge(conn, paths.this_host(), args.files,
+                            progress=_progress_printer(args.progress))
+    except (OSError, sqlite3.OperationalError, dump.DumpError) as exc:
+        _clear_progress()
+        for line in str(exc).splitlines():
+            _err(f"cdm: {line}")
+        _err("cdm: nothing was merged; the index is unchanged")
+        return 1
+    _clear_progress()
+    for m in merged:
+        _err(f"merged {m.snapshot.host}:{m.snapshot.root}: {m.snapshot.rows} entries"
+             + (f", replacing {m.removed}" if m.removed else ""))
+    _err("Merged rows are left out unless you ask for them, e.g. `cdm find --all-hosts`.")
     return 0
 
 
@@ -594,14 +659,18 @@ def _show_guide(args, conn) -> int:
 @with_index
 def cmd_forget(args, conn) -> int:
     # The root may be this machine's or an imported listing's: find its host.
-    key = str(Path(args.path).expanduser().resolve())
-    where, params = roots.host_sql(_visible(conn))
-    owners = [r[0] for r in conn.execute(
-        f"SELECT host FROM roots WHERE path = ? AND {where}", (key, *params))]
-    host = owners[0] if len(owners) == 1 else paths.this_host()
-    out = query.forget_root(conn, args.path, host)
+    if args.host:
+        host = args.host
+        out = query.forget_root(conn, posixpath.normpath(args.path), host, resolve=False)
+    else:
+        key = str(Path(args.path).expanduser().resolve())
+        where, params = roots.host_sql(_visible(conn))
+        owners = [r[0] for r in conn.execute(
+            f"SELECT host FROM roots WHERE path = ? AND {where}", (key, *params))]
+        host = owners[0] if len(owners) == 1 else paths.this_host()
+        out = query.forget_root(conn, args.path, host)
     if not out.known:
-        _err(f"cdm: not a known root: {args.path}")
+        _err(f"cdm: not a known root{f' of {host}' if args.host else ''}: {args.path}")
         _err("     `cdm roots` lists what is indexed.")
         return 1
     if out.handed_to:
@@ -718,6 +787,10 @@ def cmd_doctor(args) -> int:
             mode = importer.atime_mode(setting) if setting else atime.NONE
             print(f"    access times: {_MODE_MEANS[mode]} "
                   f"({importer.atime_reason(setting)})")
+            continue
+        if r["source"] == roots.MERGE:
+            print(f"  {r['path']}  merged from {r['host']}, scanned there "
+                  f"{r['last_scan'] or 'never'}")
             continue
         gone = "" if Path(r["path"]).is_dir() else "   <- gone from disk"
         if gone:
@@ -895,6 +968,30 @@ def build_parser() -> argparse.ArgumentParser:
                         "even when stderr is not a terminal")
     i.set_defaults(func=cmd_import)
 
+    e = sub.add_parser(
+        "export", help="write this machine's scanned rows as a dump for `cdm merge`",
+        description="Write one complete snapshot per scanned root, with an end marker, "
+                    "for `cdm merge` on another machine. Refuses a root whose last scan "
+                    "did not finish.")
+    e.add_argument("--root", action="append", metavar="PATH",
+                   help="only this scanned root and the roots nested in it (repeatable; "
+                        "default: every scanned root)")
+    e.add_argument("-o", "--output", metavar="FILE.cdm-export",
+                   help="write FILE, mode 0600, once complete (default: stdout)")
+    e.set_defaults(func=cmd_export)
+
+    mg = sub.add_parser(
+        "merge", help="add other machines' `cdm export` dumps to this index",
+        description="Replace each dumped host's rows under each dumped root with the "
+                    "dump's. Every file must be complete -- header, end marker and "
+                    "checksum intact -- or nothing at all is merged.")
+    mg.add_argument("files", nargs="+", metavar="FILE",
+                    help="dumps; `pdsh` output with its \"host: \" prefixes is fine")
+    mg.add_argument("--progress", nargs="?", type=float, const=10.0, metavar="SECS",
+                    help="log a timestamped rate line every SECS seconds (default 10) "
+                         "even when stderr is not a terminal")
+    mg.set_defaults(func=cmd_merge)
+
     h = sub.add_parser(
         "hash", help="hash files that could be duplicates (same size as another)",
         description="Hash indexed files that share a size with another indexed file "
@@ -963,6 +1060,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = sub.add_parser("forget", help="drop a root and its rows from the index")
     g.add_argument("path")
+    g.add_argument("--host", metavar="NAME",
+                   help="the machine it was merged from, as `cdm roots` shows it")
     g.set_defaults(func=cmd_forget)
 
     t = sub.add_parser("stat", help="what the index knows about one path")
