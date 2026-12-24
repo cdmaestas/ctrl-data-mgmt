@@ -92,6 +92,10 @@ commit. It becomes `0.1.0` when that is tagged.
   `relatime` and `no` give each file's last read and "never opened since it
   changed" (dated to the listing); `yes` and unrecognised values give unknown.
   `doctor` shows the setting for each imported root.
+- Imports are twice as fast: 10 million entries in 5m38s instead of 11m33s on an
+  Apple M5 Max, using up to 400 MB of memory. `scripts/synth_listing.py` writes
+  made-up listings of any size, and `scripts/bench_import.py` times an import
+  against the target of 1 million rows a minute.
 - `cdm hash`: hashes indexed files that share a size with another -- the only
   ones that can be duplicates -- and have no valid hash, typically an imported
   Storage Scale listing; run where the files are mounted. Resumable, scoped by

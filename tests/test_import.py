@@ -100,6 +100,18 @@ def test_a_listing_that_changes_between_the_passes_changes_nothing(
     assert not conn.in_transaction
 
 
+def test_the_page_cache_is_put_back(conn, tmp_path):
+    def cache():
+        return conn.execute("PRAGMA cache_size").fetchone()[0]
+
+    before = cache()
+    importer.import_policy(conn, FIXTURE)
+    assert cache() == before
+    with pytest.raises(policy.ListingError):
+        importer.import_policy(conn, FIXTURE, root="/elsewhere")
+    assert cache() == before
+
+
 def test_a_file_that_is_not_a_listing_is_refused(conn, tmp_path):
     with pytest.raises(policy.ListingError, match="cdm policy"):
         importer.import_policy(conn, write(tmp_path, ["hello\n"]))

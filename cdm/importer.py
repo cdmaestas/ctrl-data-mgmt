@@ -50,6 +50,12 @@ BATCH = 5000
 PROGRESS_EVERY = 50_000
 PROGRESS_SECONDS = 1.0
 
+# SQLite's page cache during an import, in KiB; its default is 2 MB. A listing
+# comes in inode order, so rows land all over the index's trees, and once those
+# outgrow the cache nearly every row costs a read. Measured on 3 million lines:
+# 2 MB 129 s, 64 MB 104 s, 256 MB 72 s, 1 GB 64 s. Used only as it is needed.
+CACHE_KIB = 256 * 1024
+
 # Keeps an existing hash only while the file it was computed against is
 # unchanged (same rule as scan.hash_for); anything else invalidates it.
 _ONLY_CDM_READ = ("(files.self_atime IS NOT NULL AND excluded.atime IS NOT NULL "
@@ -118,10 +124,17 @@ def _survey(path: Path) -> tuple[dict[str, str], int, str | None]:
     """Pass one: (header, entries, common directory). Raises ListingError."""
     with _open(path) as f:
         header, entries, state = policy.read_listing(f)
-        count, common, only_kind = 0, None, None
+        count, common, only_kind, below = 0, None, None, ""
         for e in entries:
             count += 1
-            common = e.path if common is None else posixpath.commonpath([common, e.path])
+            if common is None:
+                common = e.path
+            elif not e.path.startswith(below):
+                common = posixpath.commonpath([common, e.path])
+            else:
+                only_kind = None
+                continue        # already under it, as nearly every entry is
+            below = roots_mod.bounds(common)[0]
             only_kind = e.kind if count == 1 else None
     if not state["complete"]:
         raise policy.ListingError(
@@ -211,6 +224,8 @@ def import_policy(conn, path: Path | str, *, root: str | None = None,
     inner = roots_mod.nested(conn, host, root_key)
     below = roots_mod.bounds(root_key)[0]
 
+    cache = conn.execute("PRAGMA cache_size").fetchone()[0]
+    conn.execute(f"PRAGMA cache_size = -{CACHE_KIB}")
     try:
         batch: list[tuple] = []
         last_progress, last_at = 0, time.time()
@@ -266,5 +281,7 @@ def import_policy(conn, path: Path | str, *, root: str | None = None,
     except BaseException:
         conn.rollback()
         raise
+    finally:
+        conn.execute(f"PRAGMA cache_size = {cache}")
     stats.elapsed = time.time() - stats.started
     return stats
