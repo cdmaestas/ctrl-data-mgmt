@@ -163,6 +163,12 @@ commit. It becomes `0.1.0` when that is tagged.
 
 ### Fixed
 
+- `cdm hash` skipped a few files of an imported listing (8 of 5,652 on a real
+  cluster) as changed since they were indexed when they had not been, and
+  importing again did not help, so their duplicates were never found. Listings
+  cut times to the microsecond, and the comparison did not allow for rounding on
+  top of that. For the same reason, an import could take `cdm hash`'s own read
+  of a file for someone using it.
 - `cdm dupes --verify` did not re-read files scanned with `--full-checksum`. It
   listed them from the index, so a file changed or deleted since the scan was
   still called a duplicate, and with `--all-hosts` files on other machines were

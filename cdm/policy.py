@@ -34,6 +34,13 @@ from urllib.parse import unquote, unquote_to_bytes
 
 FORMAT = "cdm-policy-listing v1"
 LIST_NAME = "cdm"
+# How far a listing's time may be from the same time as stat() reports it, in
+# seconds. Listings cut times to the microsecond, losing up to 0.999 us, and
+# both are then rounded to a float, which near today's dates steps by 0.24 us.
+# One microsecond is therefore too little: on a real filesystem it called 8 of
+# 5,652 files changed that had not been.
+TIME_SLACK = 2e-6
+
 FIELDS = ("size", "mtime", "atime", "ctime", "uid", "gid", "mode", "fileset",
           "pool", "nlink")
 _SHOW = {"size": "VARCHAR(FILE_SIZE)", "mtime": "VARCHAR(MODIFICATION_TIME)",

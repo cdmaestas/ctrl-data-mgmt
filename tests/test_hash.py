@@ -203,3 +203,68 @@ def test_cdm_hash_command(tmp_path, tree, monkeypatch, capsys):
     assert "hashed 3 of 3 size-matched file(s)" in capsys.readouterr().err
     assert cli.main(["dupes"]) == 0
     assert "dup1.bin" in capsys.readouterr().out
+
+
+# Modification times from a real filesystem, in nanoseconds. Cut to the
+# microsecond as a listing does, each lands more than 1 us from stat's float.
+UNLUCKY_NS = (1791224711605826979, 1791324113900653977, 1791250865720492962)
+
+
+def cut(ns: int) -> str:
+    """A time as a listing writes it: cut, not rounded, to the microsecond."""
+    whole = datetime.fromtimestamp(ns // 10**9, tz=timezone.utc)
+    return whole.strftime("%Y-%m-%d %H:%M:%S.") + f"{ns % 10**9 // 1000:06d}"
+
+
+def import_cut(conn, tmp_path, root, name):
+    """Import `root` with every time cut from stat's nanoseconds."""
+    rows = []
+    for p in sorted(root.iterdir()):
+        st = p.stat()
+        rows.append(line(str(p), inode=st.st_ino, size=st.st_size, mtime=cut(st.st_mtime_ns),
+                         atime=cut(st.st_atime_ns), fileset="proj"))
+    listing = tmp_path / name
+    listing.write_text("".join([*HEADER, *rows, f"{policy.END}{len(rows)}\n"]))
+    importer.import_policy(conn, listing, root=str(root))
+    return roots.visible_hosts(conn, LOCAL)
+
+
+def set_times(path, atime_ns, mtime_ns):
+    os.utime(path, ns=(atime_ns, mtime_ns))
+    st = os.stat(path)
+    if (st.st_atime_ns, st.st_mtime_ns) != (atime_ns, mtime_ns):
+        pytest.skip("this filesystem does not keep nanoseconds")
+
+
+@pytest.mark.parametrize("ns", UNLUCKY_NS)
+def test_an_unchanged_file_is_hashed_whatever_its_nanoseconds(conn, tmp_path, tree, ns):
+    set_times(tree / "dup1.bin", ns, ns)
+    stats = hasher.hash_files(conn, import_cut(conn, tmp_path, tree, "l.raw"))
+    assert (stats.hashed, stats.changed) == (3, 0)
+
+
+def test_a_change_of_a_few_microseconds_is_still_a_change(conn, tmp_path, tree):
+    ns = UNLUCKY_NS[0]
+    set_times(tree / "dup1.bin", ns, ns)
+    hosts = import_cut(conn, tmp_path, tree, "l.raw")
+    set_times(tree / "dup1.bin", ns, ns + 5000)
+    stats = hasher.hash_files(conn, hosts)
+    assert (stats.hashed, stats.changed) == (2, 1)
+
+
+@pytest.mark.parametrize("ns", UNLUCKY_NS)
+def test_cdms_own_read_is_discounted_whatever_its_nanoseconds(conn, tmp_path, tree,
+                                                              monkeypatch, ns):
+    f = tree / "dup1.bin"
+    before = os.stat(f).st_atime
+    real = hashing.compute
+
+    def read_moves_atime(path, size, kind):
+        digest = real(path, size, kind)
+        if os.path.basename(path) == f.name:
+            set_times(path, ns, os.stat(path).st_mtime_ns)
+        return digest
+    monkeypatch.setattr(hashing, "compute", read_moves_atime)
+    hasher.hash_files(conn, import_cut(conn, tmp_path, tree, "first.raw"))
+    import_cut(conn, tmp_path, tree, "second.raw")
+    assert atime_of(conn, f.name) == pytest.approx(before, abs=1), "cdm's read looks like use"

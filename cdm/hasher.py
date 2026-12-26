@@ -28,7 +28,7 @@ import os
 import time
 from dataclasses import dataclass, field
 
-from . import hashing
+from . import hashing, policy
 from . import roots as roots_mod
 
 PAGE = 2000
@@ -132,9 +132,8 @@ def _one(conn, r, kind: str, stats: HashStats) -> None:
         stats.unreadable.append(path)
         return
     # The index describes a different version of this file. Imported times are
-    # microseconds and stat's are finer, so allow for that before calling it
-    # changed.
-    if st.st_size != r["size"] or abs(st.st_mtime - r["mtime"]) >= 1e-6:
+    # coarser than stat's, so allow for that before calling it changed.
+    if st.st_size != r["size"] or abs(st.st_mtime - r["mtime"]) >= policy.TIME_SLACK:
         stats.changed += 1
         return
     try:
