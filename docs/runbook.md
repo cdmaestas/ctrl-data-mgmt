@@ -222,6 +222,17 @@ so your real one is not involved:
 export CDM_DATA_DIR=$(mktemp -d /var/tmp/cdm-check.XXXXXX)
 ```
 
+If the filesystem is empty, or its own data should stay out of this, fill a new
+directory with made-up files first. From a checkout of this repository:
+
+```bash
+python3 scripts/sample_tree.py /gpfs/fs1/cdm-sample
+```
+
+It prints what cdm should find there. Do check 6 before anything reads the cold
+files, since reading one makes it recent. Check 6 also needs data in a second
+storage pool; where the files land is up to the placement policy.
+
 1. **Whole-filesystem import.**
 
    ```bash
