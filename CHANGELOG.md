@@ -78,6 +78,9 @@ commit. It becomes `0.1.0` when that is tagged.
   or cron) to install yourself.
 - README: a Getting started section, and install instructions that work before
   the first PyPI release (it told you to install from PyPI, where cdm is not).
+- `scripts/sample_tree.py` fills a new directory with made-up files (cold data,
+  known duplicates, odd names) to check cdm on a real filesystem, and prints
+  what cdm should find.
 - An administrator's runbook for Storage Scale, `docs/runbook.md`, including the
   checks to run on a real cluster before relying on a release.
 - `cdm import --policy FILE`: loads a `cdm policy` listing into the index under
