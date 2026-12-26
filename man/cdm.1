@@ -286,6 +286,8 @@ reads every candidate in full, now, and reports only groups that survive: the
 index proposes, the files confirm. That includes files scanned with
 .BR \-\-full\-checksum ,
 which may have changed or been deleted since.
+Hard links to one file are listed once, and a file since replaced by a symlink
+is left out: neither is a second copy.
 .PP
 Each hash also records the size and mtime it was computed against. A file
 modified after it was hashed is reported as

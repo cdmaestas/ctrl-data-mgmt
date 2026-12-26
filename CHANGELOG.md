@@ -167,6 +167,10 @@ commit. It becomes `0.1.0` when that is tagged.
   listed them from the index, so a file changed or deleted since the scan was
   still called a duplicate, and with `--all-hosts` files on other machines were
   counted; both exited 0. Every candidate is now read, whichever hash it has.
+- `cdm dupes --verify` called two names for one file duplicates, with space to
+  reclaim: hard links, and a copy replaced by a symlink since the scan, where
+  deleting the other file would lose the data. Such a file is now counted once.
+  A file replaced by a named pipe no longer makes it wait forever.
 - `cdm import --policy` checked a listing was complete, then read it again to
   write it without checking again. A listing cut short in between was imported
   as if whole, and the missing files were removed from the index. Both readings

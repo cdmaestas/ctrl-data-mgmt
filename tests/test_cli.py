@@ -7,7 +7,7 @@ import stat
 
 import pytest
 
-from cdm import cli, db, hashing, paths
+from cdm import cli, db, hashing, paths, query
 
 
 @pytest.fixture(autouse=True)
@@ -196,6 +196,80 @@ def test_verify_reports_a_file_deleted_since_the_scan(pair, capsys, kind):
     cap = capsys.readouterr()
     assert "one.bin" not in cap.out and "reclaimable: 0B" in cap.err
     assert "could not be read" in cap.err and "two.bin" in cap.err
+
+
+def _swap_for_symlink(root):
+    (root / "two.bin").unlink()
+    (root / "two.bin").symlink_to("one.bin")
+
+
+def _swap_for_hard_link(root):
+    (root / "two.bin").unlink()
+    os.link(root / "one.bin", root / "two.bin")
+
+
+@pytest.mark.parametrize("kind", ["--checksum", "--full-checksum"])
+@pytest.mark.parametrize("swap", [_swap_for_symlink, _swap_for_hard_link])
+def test_verify_does_not_call_two_names_for_one_file_duplicates(pair, capsys, kind, swap):
+    cli.main(["scan", kind, str(pair)])
+    swap(pair)
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 0
+    cap = capsys.readouterr()
+    assert cap.out == "" and "reclaimable: 0B" in cap.err
+
+
+def test_verify_does_not_count_a_directory_swapped_for_a_symlink(tmp_path, capsys):
+    root = tmp_path / "root"
+    for name in ("a", "b"):
+        (root / name).mkdir(parents=True)
+        (root / name / "f.bin").write_bytes(b"x" * 5000)
+    cli.main(["scan", "--checksum", str(root)])
+    (root / "b" / "f.bin").unlink()
+    (root / "b").rmdir()
+    (root / "b").symlink_to("a")
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_verify_counts_a_hard_link_once_beside_a_real_copy(pair, capsys):
+    os.link(pair / "one.bin", pair / "link.bin")
+    cli.main(["scan", "--checksum", str(pair)])
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 0
+    cap = capsys.readouterr()
+    assert "x2  (verified)" in cap.out and "two.bin" in cap.out
+    assert "reclaimable: 4.9K" in cap.err
+
+
+def test_verify_records_its_read_for_every_name_of_a_file(pair):
+    """Reading one hard link moves the atime of them all."""
+    os.link(pair / "one.bin", pair / "link.bin")
+    cli.main(["scan", "--checksum", str(pair)])
+    reads = {}
+    with contextlib.closing(db.connect()) as conn:
+        query.verify_group(query.dupe_groups(conn)[0], reads)
+    assert len(reads) == 3
+    names = {os.path.basename(p): t for p, t in reads.items()}
+    assert names["one.bin"] == names["link.bin"] is not None
+
+
+@pytest.mark.parametrize("kind", ["--checksum", "--full-checksum"])
+def test_verify_never_opens_a_named_pipe(pair, capsys, monkeypatch, kind):
+    """Opening one waits for a writer that may never come."""
+    cli.main(["scan", kind, str(pair)])
+    (pair / "two.bin").unlink()
+    os.mkfifo(pair / "two.bin")
+    real = hashing.full_hash
+
+    def guarded(path):
+        assert path.name != "two.bin", "opened the pipe"
+        return real(path)
+    monkeypatch.setattr(hashing, "full_hash", guarded)
+    capsys.readouterr()
+    assert cli.main(["dupes", "--verify"]) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_verify_does_not_claim_the_old_size_for_files_that_both_changed(pair, capsys):

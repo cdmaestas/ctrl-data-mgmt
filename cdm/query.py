@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -144,12 +145,28 @@ def verify_group(group, reads: dict[str, float] | None = None
     dropping a file turns "these two are duplicates" into "these two are the
     ones I happened to be able to open", and the caller cannot tell the
     difference. On a shared filesystem, unreadable files are normal.
+
+    Two names for one file are not two copies: deleting one frees nothing, and
+    deleting a symlink's target loses the data. So a path that is no longer a
+    regular file is dropped like any other changed file, unopened (opening a
+    named pipe would wait forever), and of several paths to one inode (hard
+    links, or a directory swapped for a symlink) only the first is listed.
     """
+    inodes: dict[tuple[int, int], float | None] = {}    # -> atime after reading
     by_digest: dict[str, list[str]] = {}
     unreadable: list[str] = []
     for row in group["members"]:
         path = Path(row["path"])
         try:
+            before = os.lstat(path)
+            if not stat.S_ISREG(before.st_mode):
+                continue
+            inode = (before.st_dev, before.st_ino)
+            if inode in inodes:
+                # Already read under another name, which moved this one's atime.
+                if reads is not None:
+                    reads[str(path)] = inodes[inode]
+                continue
             digest = hashing.full_hash(path)
         except OSError:
             unreadable.append(str(path))
@@ -158,12 +175,13 @@ def verify_group(group, reads: dict[str, float] | None = None
             after = os.stat(path)
         except OSError:
             after = None
+        inodes[inode] = after.st_atime if after else None
         if reads is not None:
             # This read may have moved the atime; record_own_reads() stops it
             # being mistaken for use on the next scan. If the atime cannot be
             # read back, None records that it could not be (previously this was
             # silently skipped); the caller reports it.
-            reads[str(path)] = after.st_atime if after else None
+            reads[str(path)] = inodes[inode]
         if after and after.st_size != group["size"]:
             continue    # changed since the scan, so not part of this group
         by_digest.setdefault(digest, []).append(str(path))

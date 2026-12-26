@@ -326,7 +326,8 @@ Which kind produced a row is stored in that row, so a partial digest can never
 be pooled with a full one. `cdm dupes --verify` reads every candidate in full,
 now, and reports only the groups that survive — the index proposes, the files
 confirm. That includes files scanned with `--full-checksum`, which may have
-changed or been deleted since.
+changed or been deleted since. Hard links to one file are listed once, and a
+file since replaced by a symlink is left out: neither is a second copy.
 
 Each hash also records the size and mtime it was computed against, so a file
 that changed after it was hashed shows as `STALE` rather than quietly reporting
