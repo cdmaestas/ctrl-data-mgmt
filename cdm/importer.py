@@ -59,7 +59,7 @@ CACHE_KIB = 256 * 1024
 # Keeps an existing hash only while the file it was computed against is
 # unchanged (same rule as scan.hash_for); anything else invalidates it.
 _ONLY_CDM_READ = ("(files.self_atime IS NOT NULL AND excluded.atime IS NOT NULL "
-                  "AND abs(excluded.atime - files.self_atime) < 0.000001)")
+                  f"AND abs(excluded.atime - files.self_atime) < {policy.TIME_SLACK:.6f})")
 _UPSERT = (
     "INSERT INTO files (host, root, path, parent, name, size, mtime, ctime, inode, "
     "                   type, seen_at, fileset, pool, atime, self_atime, "
@@ -71,8 +71,8 @@ _UPSERT = (
     "  inode=excluded.inode, type=excluded.type, seen_at=excluded.seen_at, "
     "  fileset=excluded.fileset, pool=excluded.pool, "
     # cdm's own read (`cdm hash`) is not use: when the listing's atime is the
-    # one that read left behind -- to the microsecond, as listings report
-    # times -- the earlier last read and "never opened" date stand.
+    # one that read left behind -- as closely as listings report times
+    # (policy.TIME_SLACK) -- the earlier last read and "never opened" date stand.
     "  atime=CASE WHEN " + _ONLY_CDM_READ + " THEN files.atime ELSE excluded.atime END, "
     "  unopened_until=CASE WHEN " + _ONLY_CDM_READ + " THEN files.unopened_until "
     "                 ELSE excluded.unopened_until END, "
